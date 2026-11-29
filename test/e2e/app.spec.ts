@@ -1,7 +1,7 @@
 // The whole product, in order: setup and claim, dashboard, sending provider, users, receiving,
 // reading, replying with correct threading headers, search, and member isolation.
 // With OI_SCREENSHOTS=1 it also refreshes the README screenshots in docs/screenshots.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 const MOCK = 'http://127.0.0.1:8790';
@@ -65,11 +65,29 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await page.locator('#password').fill(PASSWORD);
   await page.locator('#confirm').fill(PASSWORD);
   await page.locator('#key').fill('wrong key');
-  await page.getByRole('button', { name: 'Create and set up' }).click();
+  await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByText('not the ENCRYPTION_KEY')).toBeVisible();
   await page.locator('#key').fill(encryptionKey());
   await shot(page, 'setup-admin');
-  await page.getByRole('button', { name: 'Create and set up' }).click();
+  await test.step('Claim makes zero domain setup requests until Connect domain is clicked', async () => {
+    const isDomainSetup = (request: Request) =>
+      /^\/api\/admin\/domains\/\d+\/setup$/.test(new URL(request.url()).pathname);
+    let setupCalls = 0;
+    page.on('request', (request) => {
+      if (isDomainSetup(request)) setupCalls++;
+    });
+
+    await page.getByRole('button', { name: 'Create account' }).click();
+    const connectDomain = page.getByRole('button', { name: 'Connect domain' });
+    await expect(connectDomain).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Open inbox' })).toBeEnabled();
+    expect(setupCalls).toBe(0);
+
+    await Promise.all([
+      page.waitForRequest(isDomainSetup),
+      connectDomain.click(),
+    ]);
+  });
   await expect(page.getByText("You're all set")).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Open the dashboard' }).click();
   await expect(page.getByText('Mail traffic')).toBeVisible();
