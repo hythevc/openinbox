@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { ArrowLeft, Check, ChevronDown, CircleCheck, CircleDashed, CircleX, Cloud, Download, ExternalLink, KeyRound, LoaderCircle, Mail, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { ApiError, errorText, get, post } from '../../lib/api';
+import { useRefreshSession } from '../../lib/session';
 import { cn, downloadBlob } from '../../lib/utils';
 import { runDomainSetup } from '../../lib/domain-setup';
 import { ACCOUNT_TOKENS_URL, tokenTemplateUrl, TOKEN_PERMISSIONS } from '../../../shared/constants';
@@ -760,13 +761,13 @@ function AdminStage({
             <LoaderCircle className="h-4 w-4 animate-spin" /> Checking where mail for {zone?.name} goes now…
           </div>
         )}
-        {mx && mx.mxState === 'none' && <Alert tone="success">{mx.name} does not receive mail yet. OpenInbox will set it up.</Alert>}
-        {mx && mx.mxState === 'cloudflare' && <Alert tone="success">{mx.name} already uses Cloudflare Email Routing. OpenInbox will route its mail.</Alert>}
+        {mx && mx.mxState === 'none' && <Alert tone="success">{mx.name} does not receive mail yet. You can connect it after creating your account.</Alert>}
+        {mx && mx.mxState === 'cloudflare' && <Alert tone="success">{mx.name} already uses Cloudflare Email Routing. You can connect it to OpenInbox after creating your account.</Alert>}
         {mx && mx.mxState === 'other' && (
           <Alert tone="warning" title={`${mx.name} receives mail somewhere else`}>
-            <div>Its MX records point to {mx.mx.map((m) => m.host).join(', ')}. Continuing replaces them, so all mail for {mx.name} goes to OpenInbox instead.</div>
+            <div>Its MX records point to {mx.mx.map((m) => m.host).join(', ')}. Connecting this domain after creating your account will replace these records and route its mail to OpenInbox.</div>
             <div className="mt-2">
-              <Checkbox checked={replaceMx} onChange={setReplaceMx} label={`Yes, move mail for ${mx.name} to OpenInbox`} />
+              <Checkbox checked={replaceMx} onChange={setReplaceMx} label={`Allow OpenInbox to replace MX records when I connect ${mx.name}`} />
             </div>
           </Alert>
         )}
@@ -816,7 +817,7 @@ function AdminStage({
             Back
           </Button>
           <Button type="submit" variant="primary" size="lg" loading={busy} disabled={!zoneId || inspection.isLoading}>
-            {busy ? 'Creating your account…' : 'Create and set up'}
+            {busy ? 'Creating your account…' : 'Create account'}
           </Button>
         </div>
       </form>
@@ -829,30 +830,27 @@ function DomainStage({ claim, onDone }: { claim: { domainId: number; address: st
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
 
-  const run = useMemo(
-    () => async () => {
-      setRunning(true);
-      setError('');
-      try {
-        const r = await runDomainSetup(claim.domainId, setSteps);
-        if (r.done) onDone();
-        else if (r.error) setError(r.error);
-      } catch (err) {
-        setError(err instanceof ApiError ? err.message : errorText(err));
-      } finally {
-        setRunning(false);
-      }
-    },
-    [claim.domainId, onDone],
-  );
+  const navigate = useNavigate();
+  const refreshSession = useRefreshSession();
 
-  // Start once (StrictMode runs effects twice in development).
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    run();
-  }, [run]);
+  const run = async () => {
+    setRunning(true);
+    setError('');
+    try {
+      const r = await runDomainSetup(claim.domainId, setSteps);
+      if (r.done) onDone();
+      else setError(r.error ?? 'Domain setup did not finish. Please try again.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : errorText(err));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const openInbox = () => {
+    navigate('/mail/all/inbox', { replace: true });
+    refreshSession();
+  };
 
   const shown: DomainSetupStep[] = steps.length
     ? steps
@@ -866,8 +864,8 @@ function DomainStage({ claim, onDone }: { claim: { domainId: number; address: st
 
   return (
     <Card className="p-6">
-      <h2 className="text-base font-semibold">Setting up {claim.domain}</h2>
-      <p className="mt-1 text-[13px] text-muted">Your account {claim.address} is ready. Now connecting the domain through the Cloudflare API.</p>
+      <h2 className="text-base font-semibold">Set up mail for {claim.domain}</h2>
+      <p className="mt-1 text-[13px] text-muted">Your account {claim.address} is ready. Connect the domain to update its DNS and Cloudflare Email Routing, or open your inbox and connect later from Domains.</p>
       <div className="mt-5 space-y-3">
         {shown.map((s, i) => (
           <div key={s.id} className="flex gap-3">
@@ -890,20 +888,20 @@ function DomainStage({ claim, onDone }: { claim: { domainId: number; address: st
         ))}
       </div>
       {error && (
-        <div className="mt-5 space-y-3">
+        <div className="mt-5">
           <Alert tone="danger" title="Setup stopped">
             {error}
           </Alert>
-          <div className="flex gap-2">
-            <Button variant="primary" icon={<RefreshCw className="h-4 w-4" />} onClick={run} loading={running}>
-              Retry
-            </Button>
-            <Button variant="ghost" onClick={onDone}>
-              Skip for now
-            </Button>
-          </div>
         </div>
       )}
+      <div className="mt-5 flex flex-wrap gap-2">
+        <Button variant="ghost" onClick={openInbox} disabled={running}>
+          Open inbox
+        </Button>
+        <Button variant="primary" onClick={run} loading={running}>
+          {error ? 'Retry' : 'Connect domain'}
+        </Button>
+      </div>
     </Card>
   );
 }
